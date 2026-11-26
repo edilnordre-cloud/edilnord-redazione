@@ -1500,6 +1500,7 @@ function openSlot(s){
 }
 async function moveSlot(id,newDate){
   const s=slotById(id);if(!s||s.data===newDate)return;
+  if(!okDoppioni({...s,data:newDate}))return;
   const old=s.data;s.data=newDate;s.aggiornato_il=new Date().toISOString();render();
   try{await api("redazione-salva-contenuto",{contenuto:s});toast("Spostato al "+fmtDate(newDate)+".","ok");}
   catch(e){s.data=old;render();toast("Spostamento non salvato: "+e.message,"err");}
@@ -2674,6 +2675,27 @@ window.coachMoveLink=function(){
   c.dirty=true;updatePreview();render();
   toast("Link spostato nel primo commento: incollalo come primo commento appena pubblichi.","ok",5000);
 };
+/* Controllo doppioni (piano 26/11): stesso giorno, stesso comune in 7 giorni, tema simile in 30 giorni */
+const COMUNI_DOPPI=["monza","cologno","concorezzo","carugate","agrate","vimodrone","vimercate","sesto","cernusco"];
+const STOP_DOPPI=new Set("della dello delle degli dalla dalle nella nelle sulla sono come cosa quanto quale quando perche perché prima dopo anche ancora casa case brugherio tuo tua tuoi vale valore oggi questo questa".split(" "));
+function paroleDoppi(t){return new Set(String(t||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9 ]/g," ").split(/\s+/).filter(w=>w.length>3&&!STOP_DOPPI.has(w)));}
+function checkDoppioni(row){
+  const out=[];if(!row||!row.data)return out;
+  const giorno=d=>Math.round(new Date(d+"T12:00:00")/864e5);
+  const g0=giorno(row.data);const tit=(row.titolo||row.tema||"");const p0=paroleDoppi(tit);
+  const com0=COMUNI_DOPPI.filter(c=>tit.toLowerCase().includes(c));
+  (S.data.calendario||[]).forEach(x=>{
+    if(x.id===row.id||!x.data||["eliminata","scartata","esterno"].includes(x.stato)||x.tipo==="esterno")return;
+    const dg=Math.abs(giorno(x.data)-g0);const t=(x.titolo||x.tema||"");
+    if(dg===0)out.push("Il "+fmtDate(x.data)+" c'è già: "+(t||x.tipo+" ("+x.stato+")"));
+    if(!t)return;
+    if(dg>0&&dg<7)com0.forEach(c=>{if(t.toLowerCase().includes(c))out.push("Stesso comune ("+c+") il "+fmtDate(x.data)+": "+t);});
+    if(dg>0&&dg<=30&&p0.size){const p=paroleDoppi(t);let n=0;p0.forEach(w=>{if(p.has(w))n++;});
+      if(n>=2&&n/Math.min(p0.size,p.size)>=0.5)out.push("Tema simile il "+fmtDate(x.data)+": "+t);}
+  });
+  return out;
+}
+function okDoppioni(row){const w=checkDoppioni(row);return !w.length||confirm("Controllo doppioni:\n\n• "+w.slice(0,5).join("\n• ")+"\n\nProcedo lo stesso?");}
 function composerToRow(stato){
   const c=S.composer;
   return {id:c.id,data:c.data,ora:c.ora||defaultOra(),pilastro:c.pilastro,tipo:c.tipo,
@@ -2699,6 +2721,7 @@ async function setPronto(){
   const c=S.composer;const g=stepGuards();
   if(!slotById(c.id)){toast("Questo contenuto non è associato a nessuno slot. Torna al calendario e scegli uno slot vuoto.","warn",6000);return;}
   if(!g.hasIntervista||!g.hasFoto){toast("Mancano intervista o foto.","warn");return;}
+  if(!okDoppioni(composerToRow("pronto")))return;
   // reel infografico (con o senza media) → render del template in mp4 (n8n → GitHub Action → Cloudinary → url_video)
   if(c.tipo==="reel"&&c.reelStile!=="media"){
     const prog=progressToast("Avvio la registrazione del Reel…");
